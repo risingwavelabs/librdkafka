@@ -2229,8 +2229,15 @@ static int rd_kafka_thread_main(void *arg) {
         while (likely(!rd_kafka_terminating(rk) || rd_kafka_q_len(rk->rk_ops) ||
                       (rk->rk_cgrp && (rk->rk_cgrp->rkcg_state !=
                                        RD_KAFKA_CGRP_STATE_TERM)))) {
-                rd_ts_t sleeptime = rd_kafka_timers_next(
-                    &rk->rk_timers, 1000 * 1000 /*1s*/, 1 /*lock*/);
+                /* Timers are not run once terminating (see
+                 * rd_kafka_timers_run()), so an overdue timer must not cut
+                 * the wait short: that would spin until the cgrp terminates.
+                 * Ops still wake the loop immediately. */
+                rd_ts_t sleeptime =
+                    rd_kafka_terminating(rk)
+                        ? 1000 * 1000 /*1s*/
+                        : rd_kafka_timers_next(&rk->rk_timers,
+                                               1000 * 1000 /*1s*/, 1 /*lock*/);
                 /* Use ceiling division to avoid calling serve with a 0 ms
                  * timeout in a tight loop until 1 ms has passed. */
                 int timeout_ms = (sleeptime + 999) / 1000;

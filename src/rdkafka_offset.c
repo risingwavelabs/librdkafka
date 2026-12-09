@@ -937,6 +937,8 @@ static void rd_kafka_toppar_handle_OffsetForLeaderEpoch(rd_kafka_t *rk,
         rd_kafka_topic_partition_t *rktpar;
         int64_t end_offset;
         int32_t end_offset_leader_epoch;
+        int actions = 0;
+
         rd_kafka_toppar_lock(rktp);
         rktp->rktp_flags &= ~RD_KAFKA_TOPPAR_F_VALIDATING;
         rd_kafka_toppar_unlock(rktp);
@@ -962,8 +964,6 @@ static void rd_kafka_toppar_handle_OffsetForLeaderEpoch(rd_kafka_t *rk,
         }
 
         if (err) {
-                int actions;
-
                 rd_rkb_dbg(rkb, FETCH, "OFFSETVALID",
                            "%.*s [%" PRId32
                            "]: OffsetForLeaderEpoch requested failed: %s",
@@ -999,12 +999,6 @@ static void rd_kafka_toppar_handle_OffsetForLeaderEpoch(rd_kafka_t *rk,
                     RD_KAFKA_ERR_ACTION_REFRESH,
                     RD_KAFKA_RESP_ERR_KAFKA_STORAGE_ERROR,
                     RD_KAFKA_ERR_ACTION_END);
-
-
-                if (actions & RD_KAFKA_ERR_ACTION_REFRESH)
-                        /* Metadata refresh is ongoing, so force it */
-                        rd_kafka_topic_leader_query0(rk, rktp->rktp_rkt, 1,
-                                                     rd_true /* force */);
 
                 /* No need for refcnt on rktp for timer opaque
                  * since the timer resides on the rktp and will be
@@ -1088,6 +1082,12 @@ static void rd_kafka_toppar_handle_OffsetForLeaderEpoch(rd_kafka_t *rk,
 
 done:
         rd_kafka_toppar_unlock(rktp);
+
+        /* A leader query takes the handle lock, which must be acquired
+         * before the partition lock. */
+        if (actions & RD_KAFKA_ERR_ACTION_REFRESH)
+                rd_kafka_topic_leader_query0(rk, rktp->rktp_rkt, 1,
+                                             rd_true /* force */);
 
         if (parts)
                 rd_kafka_topic_partition_list_destroy(parts);

@@ -1000,22 +1000,23 @@ static void rd_kafka_toppar_handle_OffsetForLeaderEpoch(rd_kafka_t *rk,
                     RD_KAFKA_RESP_ERR_KAFKA_STORAGE_ERROR,
                     RD_KAFKA_ERR_ACTION_END);
 
-
+                /* The request keeps rktp and its topic alive through cleanup.
+                 * The leader query only needs the topic name. */
+                rd_kafka_toppar_unlock(rktp);
                 if (actions & RD_KAFKA_ERR_ACTION_REFRESH)
-                        /* Metadata refresh is ongoing, so force it */
+                        /* Force a refresh even if one is already in flight. */
                         rd_kafka_topic_leader_query0(rk, rktp->rktp_rkt, 1,
                                                      rd_true /* force */);
 
-                /* No need for refcnt on rktp for timer opaque
-                 * since the timer resides on the rktp and will be
-                 * stopped on toppar remove.
-                 * Retries the validation with a new call even in
-                 * case of permanent error. */
+                /* Timer scheduling takes the timer-list lock. The callback
+                 * takes the partition lock to check whether to retry.
+                 * Partition removal stops this embedded timer. Retry even
+                 * after a permanent error. */
                 rd_kafka_timer_start_oneshot(
                     &rk->rk_timers, &rktp->rktp_validate_tmr, rd_false,
                     500 * 1000 /* 500ms */, rd_kafka_offset_validate_tmr_cb,
                     rktp);
-                goto done;
+                goto cleanup;
         }
 
 
@@ -1089,6 +1090,7 @@ static void rd_kafka_toppar_handle_OffsetForLeaderEpoch(rd_kafka_t *rk,
 done:
         rd_kafka_toppar_unlock(rktp);
 
+cleanup:
         if (parts)
                 rd_kafka_topic_partition_list_destroy(parts);
         rd_kafka_toppar_destroy(rktp);
